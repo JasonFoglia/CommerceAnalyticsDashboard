@@ -229,6 +229,366 @@ describe('AnalyticsDataService', () => {
       });
     });
 
+    it('should calculate conversion rate based on new customers', (done) => {
+      service.dashboardMetrics$.subscribe((metrics) => {
+        // With our test data, all customers are "new" in the current period
+        // so conversion rate should be 1.0 (3 new customers out of 3 total)
+        expect(metrics.conversionRate).toBe(1.0);
+        done();
+      });
+    });
+
+    it('should calculate conversion rate as 0 when no customers exist', (done) => {
+      service['salesDataSubject'].next([]);
+
+      service.dashboardMetrics$.subscribe((metrics) => {
+        expect(metrics.conversionRate).toBe(0);
+        done();
+      });
+    });
+
+    it('should calculate conversion rate with mixed new and returning customers', (done) => {
+      // Add historical data for some customers
+      const historicalData: SalesData[] = [
+        {
+          id: 'historical1',
+          date: moment('2023-12-01'), // Before current period
+          customerId: 'customer1', // This customer has historical data
+          productId: 'product1',
+          productName: 'Widget A',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 200,
+          orders: 1,
+        },
+      ];
+
+      const mixedData = [...historicalData, ...mockSalesData];
+      service['salesDataSubject'].next(mixedData);
+
+      service.dashboardMetrics$.subscribe((metrics) => {
+        // customer1 has historical data (returning), customer2 and customer3 are new
+        // So 2 new customers out of 3 total = 2/3 ≈ 0.667
+        expect(metrics.conversionRate).toBeCloseTo(2 / 3, 3);
+        done();
+      });
+    });
+
+    it('should calculate conversion rate as 0 when all customers are returning', (done) => {
+      // Add historical data for all customers
+      const historicalData: SalesData[] = [
+        {
+          id: 'historical1',
+          date: moment('2023-12-01'),
+          customerId: 'customer1',
+          productId: 'product1',
+          productName: 'Widget A',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 200,
+          orders: 1,
+        },
+        {
+          id: 'historical2',
+          date: moment('2023-12-02'),
+          customerId: 'customer2',
+          productId: 'product2',
+          productName: 'Widget B',
+          category: 'Electronics',
+          region: 'South',
+          revenue: 100,
+          orders: 1,
+        },
+        {
+          id: 'historical3',
+          date: moment('2023-12-03'),
+          customerId: 'customer3',
+          productId: 'product3',
+          productName: 'Widget C',
+          category: 'Home',
+          region: 'East',
+          revenue: 50,
+          orders: 1,
+        },
+      ];
+
+      const returningCustomerData = [...historicalData, ...mockSalesData];
+      service['salesDataSubject'].next(returningCustomerData);
+
+      service.dashboardMetrics$.subscribe((metrics) => {
+        // All customers have historical data, so no new customers
+        expect(metrics.conversionRate).toBe(0);
+        done();
+      });
+    });
+
+    it('should calculate conversion rate correctly with date range filtering', (done) => {
+      // Create data spanning multiple periods
+      const multiPeriodData: SalesData[] = [
+        // Historical period (before current filter)
+        {
+          id: 'hist1',
+          date: moment('2023-12-15'),
+          customerId: 'customer1',
+          productId: 'product1',
+          productName: 'Widget A',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 100,
+          orders: 1,
+        },
+        // Current period - customer1 is returning, customer2 is new
+        {
+          id: 'curr1',
+          date: moment('2024-01-15'),
+          customerId: 'customer1', // returning
+          productId: 'product1',
+          productName: 'Widget A',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 250,
+          orders: 1,
+        },
+        {
+          id: 'curr2',
+          date: moment('2024-01-16'),
+          customerId: 'customer2', // new
+          productId: 'product2',
+          productName: 'Widget B',
+          category: 'Electronics',
+          region: 'South',
+          revenue: 150,
+          orders: 1,
+        },
+      ];
+
+      service['salesDataSubject'].next(multiPeriodData);
+      // Filter to only current period
+      service.updateFilters({
+        dateRange: {
+          start: moment('2024-01-01'),
+          end: moment('2024-01-31'),
+        },
+      });
+
+      service.dashboardMetrics$.subscribe((metrics) => {
+        // In the filtered period: customer1 (returning) and customer2 (new)
+        // So 1 new customer out of 2 total = 0.5
+        expect(metrics.conversionRate).toBe(0.5);
+        done();
+      });
+    });
+
+    it('should calculate conversion rate with customers having first purchase exactly at period start', (done) => {
+      const periodStart = moment('2024-01-15');
+      const testData: SalesData[] = [
+        // Customer with first purchase exactly at period start (should be new)
+        {
+          id: 'exact1',
+          date: periodStart,
+          customerId: 'customer1',
+          productId: 'product1',
+          productName: 'Widget A',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 100,
+          orders: 1,
+        },
+        // Customer with purchase before period start (returning)
+        {
+          id: 'before1',
+          date: moment('2024-01-10'),
+          customerId: 'customer2',
+          productId: 'product2',
+          productName: 'Widget B',
+          category: 'Electronics',
+          region: 'South',
+          revenue: 200,
+          orders: 1,
+        },
+        {
+          id: 'before2',
+          date: periodStart,
+          customerId: 'customer2', // same customer, but has earlier purchase
+          productId: 'product2',
+          productName: 'Widget B',
+          category: 'Electronics',
+          region: 'South',
+          revenue: 150,
+          orders: 1,
+        },
+      ];
+
+      service['salesDataSubject'].next(testData);
+      service.updateFilters({
+        dateRange: {
+          start: periodStart,
+          end: moment('2024-01-20'),
+        },
+      });
+
+      service.dashboardMetrics$.subscribe((metrics) => {
+        // customer1 is new (first purchase at period start), customer2 is returning
+        // So 1 new customer out of 2 total = 0.5
+        expect(metrics.conversionRate).toBe(0.5);
+        done();
+      });
+    });
+
+    it('should calculate conversion rate with multiple purchases by same customer in period', (done) => {
+      const testData: SalesData[] = [
+        // New customer with multiple purchases in period
+        {
+          id: 'new1',
+          date: moment('2024-01-15'),
+          customerId: 'customer1',
+          productId: 'product1',
+          productName: 'Widget A',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 100,
+          orders: 1,
+        },
+        {
+          id: 'new2',
+          date: moment('2024-01-16'),
+          customerId: 'customer1', // same customer
+          productId: 'product2',
+          productName: 'Widget B',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 200,
+          orders: 1,
+        },
+        // Another new customer
+        {
+          id: 'new3',
+          date: moment('2024-01-17'),
+          customerId: 'customer2',
+          productId: 'product3',
+          productName: 'Widget C',
+          category: 'Home',
+          region: 'East',
+          revenue: 150,
+          orders: 1,
+        },
+      ];
+
+      service['salesDataSubject'].next(testData);
+
+      service.dashboardMetrics$.subscribe((metrics) => {
+        // Both customers are new (first purchases in this period)
+        // So 2 new customers out of 2 total = 1.0
+        expect(metrics.conversionRate).toBe(1.0);
+        done();
+      });
+    });
+
+    it('should calculate conversion rate with customers having purchases across multiple periods', (done) => {
+      const complexData: SalesData[] = [
+        // Period 1: customer1 and customer2 are new
+        {
+          id: 'p1_1',
+          date: moment('2024-01-10'),
+          customerId: 'customer1',
+          productId: 'product1',
+          productName: 'Widget A',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 100,
+          orders: 1,
+        },
+        {
+          id: 'p1_2',
+          date: moment('2024-01-11'),
+          customerId: 'customer2',
+          productId: 'product2',
+          productName: 'Widget B',
+          category: 'Electronics',
+          region: 'South',
+          revenue: 150,
+          orders: 1,
+        },
+        // Period 2: customer1 is returning, customer3 is new
+        {
+          id: 'p2_1',
+          date: moment('2024-02-10'),
+          customerId: 'customer1', // returning
+          productId: 'product1',
+          productName: 'Widget A',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 200,
+          orders: 1,
+        },
+        {
+          id: 'p2_2',
+          date: moment('2024-02-11'),
+          customerId: 'customer3', // new
+          productId: 'product3',
+          productName: 'Widget C',
+          category: 'Home',
+          region: 'East',
+          revenue: 250,
+          orders: 1,
+        },
+      ];
+
+      service['salesDataSubject'].next(complexData);
+
+      // Test Period 2 conversion rate
+      service.updateFilters({
+        dateRange: {
+          start: moment('2024-02-01'),
+          end: moment('2024-02-28'),
+        },
+      });
+
+      service.dashboardMetrics$.subscribe((metrics) => {
+        // Period 2: customer1 is returning, customer3 is new = 1 new out of 2 total = 0.5
+        expect(metrics.conversionRate).toBe(0.5);
+        done();
+      });
+    });
+
+    it('should calculate period comparison with previous period', (done) => {
+      // Add some historical data for comparison
+      const historicalData: SalesData[] = [
+        {
+          id: 'historical1',
+          date: moment('2023-12-15'), // Previous period
+          customerId: 'customer1',
+          productId: 'product1',
+          productName: 'Widget A',
+          category: 'Electronics',
+          region: 'North',
+          revenue: 200,
+          orders: 1,
+        },
+        {
+          id: 'historical2',
+          date: moment('2023-12-16'),
+          customerId: 'customer2',
+          productId: 'product2',
+          productName: 'Widget B',
+          category: 'Electronics',
+          region: 'South',
+          revenue: 100,
+          orders: 1,
+        },
+      ];
+
+      service['salesDataSubject'].next([...historicalData, ...mockSalesData]);
+
+      service.dashboardMetrics$.subscribe((metrics) => {
+        // Period comparison should show growth since we have historical data
+        expect(metrics.periodComparison.revenue).toBeDefined();
+        expect(metrics.periodComparison.orders).toBeDefined();
+        expect(metrics.periodComparison.customers).toBeDefined();
+        done();
+      });
+    });
+
     it('should handle empty data gracefully', (done) => {
       service['salesDataSubject'].next([]);
 
@@ -237,6 +597,10 @@ describe('AnalyticsDataService', () => {
         expect(metrics.totalOrders).toBe(0);
         expect(metrics.averageOrderValue).toBe(0);
         expect(metrics.customerCount).toBe(0);
+        expect(metrics.conversionRate).toBe(0);
+        expect(metrics.periodComparison.revenue).toBe(0);
+        expect(metrics.periodComparison.orders).toBe(0);
+        expect(metrics.periodComparison.customers).toBe(0);
         done();
       });
     });
@@ -313,18 +677,50 @@ describe('AnalyticsDataService', () => {
       });
     });
 
-    it('should segment high value customers correctly', (done) => {
+    it('should segment customers based on RFM analysis', (done) => {
       service.customerSegments$.subscribe((segments) => {
+        // With our test data (all from 2024, so high recency):
+        // customer1: 2 orders, $550 total, high recency -> High Value (high revenue & orders)
+        // customer2: 1 order, $150 total, high recency -> At Risk (recency > 90)
+        // customer3: 1 order, $50 total, high recency -> At Risk (recency > 90)
         const highValue = segments.find((s) => s.name === 'High Value');
-        expect(highValue?.customerCount).toBeGreaterThan(0);
+        const regular = segments.find((s) => s.name === 'Regular');
+        const atRisk = segments.find((s) => s.name === 'At Risk');
+
+        expect(highValue?.customerCount).toBe(1); // customer1
+        expect(regular?.customerCount).toBe(0); // none
+        expect(atRisk?.customerCount).toBe(2); // customer2 and customer3
         done();
       });
     });
 
-    it('should calculate segment revenue correctly', (done) => {
+    it('should calculate segment metrics correctly', (done) => {
       service.customerSegments$.subscribe((segments) => {
         const totalRevenue = segments.reduce((sum, s) => sum + s.totalRevenue, 0);
-        expect(totalRevenue).toBeGreaterThanOrEqual(0);
+        const totalCustomers = segments.reduce((sum, s) => sum + s.customerCount, 0);
+
+        // Total revenue should match the filtered data
+        expect(totalRevenue).toBe(750);
+        // Total customers should match unique customers in data
+        expect(totalCustomers).toBe(3);
+
+        // Each segment should have proper average lifetime value
+        segments.forEach((segment) => {
+          if (segment.customerCount > 0) {
+            expect(segment.averageLifetimeValue).toBe(segment.totalRevenue / segment.customerCount);
+          }
+        });
+        done();
+      });
+    });
+
+    it('should calculate retention rate based on recent activity', (done) => {
+      service.customerSegments$.subscribe((segments) => {
+        segments.forEach((segment) => {
+          // Retention rate should be between 0 and 1
+          expect(segment.retentionRate).toBeGreaterThanOrEqual(0);
+          expect(segment.retentionRate).toBeLessThanOrEqual(1);
+        });
         done();
       });
     });

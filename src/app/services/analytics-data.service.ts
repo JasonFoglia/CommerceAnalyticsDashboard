@@ -87,18 +87,106 @@ export class AnalyticsDataService {
     const totalOrders = data.length;
     const uniqueCustomers = new Set(data.map((item) => item.customerId)).size;
 
+    // Calculate period comparison with previous period
+    const periodComparison = this.calculatePeriodComparison(data);
+
+    // Calculate conversion rate based on customer acquisition
+    // Using new customers / total customers as a proxy for conversion
+    const conversionRate = this.calculateConversionRate(data);
+
     return {
       totalRevenue,
       totalOrders,
       averageOrderValue: totalOrders > 0 ? totalRevenue / totalOrders : 0,
       customerCount: uniqueCustomers,
-      conversionRate: 0.045, // Mock conversion rate
-      periodComparison: {
-        revenue: 0.12, // 12% growth
-        orders: 0.08, // 8% growth
-        customers: 0.15, // 15% growth
-      },
+      conversionRate,
+      periodComparison,
     };
+  }
+
+  private calculatePeriodComparison(currentData: SalesData[]): {
+    revenue: number;
+    orders: number;
+    customers: number;
+  } {
+    if (currentData.length === 0) {
+      return { revenue: 0, orders: 0, customers: 0 };
+    }
+
+    // Get the date range of current data
+    const currentDates = currentData.map((item) => item.date);
+    const minDate = currentDates.reduce(
+      (min, date) => (date.isBefore(min) ? date : min),
+      currentDates[0]
+    );
+    const maxDate = currentDates.reduce(
+      (max, date) => (date.isAfter(max) ? date : max),
+      currentDates[0]
+    );
+    const periodLength = maxDate.diff(minDate, 'days');
+
+    // Calculate previous period (same length, ending just before current period)
+    const previousPeriodEnd = minDate.clone().subtract(1, 'day');
+    const previousPeriodStart = previousPeriodEnd.clone().subtract(periodLength, 'days');
+
+    // Get all available data (not just filtered) to calculate previous period
+    const allData = this.salesDataSubject.value;
+
+    // Filter data for previous period
+    const previousData = allData.filter((item) =>
+      item.date.isBetween(previousPeriodStart, previousPeriodEnd, null, '[]')
+    );
+
+    // Calculate metrics for both periods
+    const currentRevenue = currentData.reduce((sum, item) => sum + item.revenue, 0);
+    const currentOrders = currentData.length;
+    const currentCustomers = new Set(currentData.map((item) => item.customerId)).size;
+
+    const previousRevenue = previousData.reduce((sum, item) => sum + item.revenue, 0);
+    const previousOrders = previousData.length;
+    const previousCustomers = new Set(previousData.map((item) => item.customerId)).size;
+
+    // Calculate percentage changes
+    const revenueChange =
+      previousRevenue > 0 ? (currentRevenue - previousRevenue) / previousRevenue : 0;
+    const ordersChange = previousOrders > 0 ? (currentOrders - previousOrders) / previousOrders : 0;
+    const customersChange =
+      previousCustomers > 0 ? (currentCustomers - previousCustomers) / previousCustomers : 0;
+
+    return {
+      revenue: revenueChange,
+      orders: ordersChange,
+      customers: customersChange,
+    };
+  }
+
+  private calculateConversionRate(data: SalesData[]): number {
+    if (data.length === 0) return 0;
+
+    // Get all available data to understand the full customer journey
+    const allData = this.salesDataSubject.value;
+
+    // Calculate new customers in the current period
+    const currentCustomerIds = new Set(data.map((item) => item.customerId));
+    const currentDates = data.map((item) => item.date);
+    const periodStart = currentDates.reduce(
+      (min, date) => (date.isBefore(min) ? date : min),
+      currentDates[0]
+    );
+
+    // Find customers who made their first purchase in this period
+    const newCustomers = Array.from(currentCustomerIds).filter((customerId) => {
+      const customerTransactions = allData.filter((item) => item.customerId === customerId);
+      const firstPurchase = customerTransactions.reduce(
+        (earliest, t) => (t.date.isBefore(earliest) ? t.date : earliest),
+        customerTransactions[0].date
+      );
+      return firstPurchase.isSameOrAfter(periodStart);
+    });
+
+    // Use new customers / total customers as conversion rate proxy
+    const totalCustomers = currentCustomerIds.size;
+    return totalCustomers > 0 ? newCustomers.length / totalCustomers : 0;
   }
 
   private calculateProductMetrics(data: SalesData[]): ProductMetrics[] {
@@ -108,7 +196,7 @@ export class AnalyticsDataService {
       if (!productMap.has(item.productId)) {
         productMap.set(item.productId, {
           productId: item.productId,
-          name: `Product ${item.productId}`,
+          name: `${item.productId}`,
           category: item.category,
           totalRevenue: 0,
           totalOrders: 0,
@@ -123,7 +211,7 @@ export class AnalyticsDataService {
       product.averageOrderValue = product.totalRevenue / product.totalOrders;
 
       // Use actual product name if available
-      if (item.productName && product.name.startsWith('Product ')) {
+      if (item.productName && product.name === item.productId) {
         product.name = item.productName;
       }
     });
@@ -132,44 +220,88 @@ export class AnalyticsDataService {
   }
 
   private calculateCustomerSegments(data: SalesData[]): CustomerSegment[] {
-    // Simplified customer segmentation
-    const segments = ['High Value', 'Regular', 'New Customer', 'At Risk'];
-    const highValue = data.filter((item) => item.revenue >= 200);
-    const regular = data.filter((item) => item.revenue >= 10 && item.revenue < 200);
-    const newCustomer = data.filter((item) => item.revenue < 10 && item.revenue > 0);
-    const atRisk = data.filter((item) => item.revenue === 0);
-
-    return segments.map((segment, index) => {
-      let segmentData: SalesData[] = data;
-
-      switch (segment) {
-        case 'High Value':
-          segmentData = highValue;
-          break;
-        case 'Regular':
-          segmentData = regular;
-          break;
-        case 'New Customer':
-          segmentData = newCustomer;
-          break;
-        case 'At Risk':
-          segmentData = atRisk;
-          break;
+    // First, group transactions by customer
+    const customersGrouped = data.reduce((acc, item) => {
+      const key = item.customerId;
+      if (!acc[key]) {
+        acc[key] = [];
       }
+      acc[key].push(item);
+      return acc;
+    }, {} as Record<string, SalesData[]>);
+
+    // Then calculate metrics per customer
+    const customerMetrics = Object.entries(customersGrouped).map(([customerId, transactions]) => {
+      const totalRevenue = transactions.reduce((sum, t) => sum + t.revenue, 0);
+      const totalOrders = transactions.length;
+      const firstPurchase = transactions.reduce(
+        (earliest, t) => (t.date.isBefore(earliest) ? t.date : earliest),
+        transactions[0].date
+      );
+      const lastPurchase = transactions.reduce(
+        (latest, t) => (t.date.isAfter(latest) ? t.date : latest),
+        transactions[0].date
+      );
+
+      return {
+        customerId,
+        totalRevenue,
+        totalOrders,
+        averageOrderValue: totalRevenue / totalOrders,
+        recency: moment().diff(lastPurchase, 'days'),
+        firstPurchase,
+        transactions,
+      };
+    });
+
+    // Calculate thresholds for segmentation
+    const revenues = customerMetrics.map((c) => c.totalRevenue).sort((a, b) => b - a);
+    const highValueThreshold = revenues[Math.floor(revenues.length * 0.2)]; // Top 20%
+    const regularThreshold = revenues[Math.floor(revenues.length * 0.5)]; // Top 50%
+
+    const orders = customerMetrics.map((c) => c.totalOrders).sort((a, b) => b - a);
+    const frequentThreshold = orders[Math.floor(orders.length * 0.3)]; // Top 30%
+
+    // Segment customers
+    const segments = customerMetrics.reduce((acc, customer) => {
+      let segment = 'Regular'; // Default
+
+      if (
+        customer.totalRevenue >= highValueThreshold &&
+        customer.totalOrders >= frequentThreshold
+      ) {
+        segment = 'High Value';
+      } else if (customer.recency <= 30 && customer.totalOrders <= 2) {
+        segment = 'New Customer';
+      } else if (customer.recency > 90 || customer.totalRevenue < regularThreshold) {
+        segment = 'At Risk';
+      }
+
+      if (!acc[segment]) {
+        acc[segment] = [];
+      }
+      acc[segment].push(customer);
+      return acc;
+    }, {} as Record<string, typeof customerMetrics>);
+
+    // Calculate segment-level metrics
+    return ['High Value', 'Regular', 'New Customer', 'At Risk'].map((segmentName, index) => {
+      const segmentCustomers = segments[segmentName] || [];
+      const segmentTransactions = segmentCustomers.flatMap((c) => c.transactions);
+
+      const customerCount = segmentCustomers.length;
+      const totalRevenue = segmentTransactions.reduce((sum, t) => sum + t.revenue, 0);
+      const totalOrders = segmentTransactions.length;
 
       return {
         segmentId: `segment_${index}`,
-        name: segment,
-        customerCount: new Set(segmentData.map((item) => item.customerId)).size,
-        totalRevenue: segmentData.reduce((sum, item) => sum + item.revenue, 0),
-        averageLifetimeValue:
-          segmentData.length > 0
-            ? segmentData.reduce((sum, item) => sum + item.revenue, 0) /
-              new Set(segmentData.map((item) => item.customerId)).size
-            : 0,
+        name: segmentName,
+        customerCount,
+        totalRevenue,
+        averageLifetimeValue: customerCount > 0 ? totalRevenue / customerCount : 0,
         retentionRate:
-          segmentData.length > 0
-            ? segmentData.length / new Set(segmentData.map((item) => item.customerId)).size
+          customerCount > 0
+            ? segmentCustomers.filter((c) => c.recency <= 30).length / customerCount
             : 0,
       };
     });

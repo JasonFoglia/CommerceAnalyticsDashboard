@@ -117,28 +117,69 @@
       <mat-card class="chart-card wide">
         <mat-card-header>
           <mat-card-title>Product Performance</mat-card-title>
+          <mat-card-subtitle>
+            <mat-form-field appearance="outline" class="filter-field">
+              <mat-label>Filter products</mat-label>
+              <input matInput (keyup)="applyFilter($event)" placeholder="Ex. Product A" #input />
+            </mat-form-field>
+          </mat-card-subtitle>
         </mat-card-header>
-        <mat-card-content>
-          @if (productMetrics$ | async; as products) {
-          <div class="product-metrics-table">
-            <div class="table-header">
-              <span>Product</span>
-              <span>Revenue</span>
-              <span>Orders</span>
-              <span>AOV</span>
-              <span>Conv. Rate</span>
-            </div>
-            @for (product of products.slice(0, 10); track product.productId) {
-            <div class="table-row">
-              <span class="product-name">{{ product.name }}</span>
-              <span>{{ product.totalRevenue | currency }}</span>
-              <span>{{ product.totalOrders | number }}</span>
-              <span>{{ product.averageOrderValue | currency }}</span>
-              <span>{{ product.conversionRate | percent }}</span>
-            </div>
-            }
-          </div>
-          }
+        <mat-card-content class="mat-elevation-z8">
+          <mat-table [dataSource]="dataSource" matSort>
+            <ng-container matColumnDef="name">
+              <mat-header-cell *matHeaderCellDef mat-sort-header> Product </mat-header-cell>
+              <mat-cell *matCellDef="let row"> {{ row.name }} </mat-cell>
+            </ng-container>
+
+            <ng-container matColumnDef="totalRevenue">
+              <mat-header-cell *matHeaderCellDef mat-sort-header> Revenue </mat-header-cell>
+              <mat-cell *matCellDef="let row"> {{ row.totalRevenue | currency }} </mat-cell>
+            </ng-container>
+
+            <ng-container matColumnDef="totalOrders">
+              <mat-header-cell *matHeaderCellDef mat-sort-header> Orders </mat-header-cell>
+              <mat-cell *matCellDef="let row"> {{ row.totalOrders | number }} </mat-cell>
+            </ng-container>
+
+            <ng-container matColumnDef="averageOrderValue">
+              <mat-header-cell *matHeaderCellDef mat-sort-header> AOV </mat-header-cell>
+              <mat-cell *matCellDef="let row"> {{ row.averageOrderValue | currency }} </mat-cell>
+            </ng-container>
+
+            <ng-container matColumnDef="conversionRate">
+              <mat-header-cell *matHeaderCellDef mat-sort-header> Conv. Rate </mat-header-cell>
+              <mat-cell *matCellDef="let row"> {{ row.conversionRate | percent }} </mat-cell>
+            </ng-container>
+
+            <!-- Header and Row Declarations -->
+            <mat-header-row
+              *matHeaderRowDef="[
+                'name',
+                'totalRevenue',
+                'totalOrders',
+                'averageOrderValue',
+                'conversionRate'
+              ]"
+            ></mat-header-row>
+            <mat-row
+              *matRowDef="
+                let row;
+                columns: [
+                  'name',
+                  'totalRevenue',
+                  'totalOrders',
+                  'averageOrderValue',
+                  'conversionRate'
+                ]
+              "
+            ></mat-row>
+          </mat-table>
+          <mat-paginator
+            [pageSizeOptions]="[10, 20, 50]"
+            showFirstLastButtons
+            aria-label="Select page"
+          >
+          </mat-paginator>
         </mat-card-content>
       </mat-card>
     </div>
