@@ -42,7 +42,7 @@ jobs:
         run: npm ci
 
       - name: Build Angular app
-        run: npm run build -- --base-href="/CommerceAnalyticsDashboard/"
+        run: npm run build -- --base-href="/"
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
